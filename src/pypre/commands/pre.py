@@ -3,6 +3,7 @@ from __future__ import annotations
 import io
 import itertools
 import logging
+import re
 from pathlib import Path
 from time import sleep
 from typing import cast
@@ -59,6 +60,12 @@ from pypre.utils.click import CtxObj, GlobPaths
     show_default=True,
     help="Cooldown between each pre.",
 )
+@click.option(
+    "--check",
+    is_flag=True,
+    default=False,
+    help="Skip releases that are not complete on the predir source site (requires --predir-site). Not reliable for .zip releases.",
+)
 @click.pass_context
 def pre(
     ctx: click.Context,
@@ -69,9 +76,12 @@ def pre(
     predir_path: tuple[str, ...],
     site: tuple[str, ...],
     cooldown: float,
+    check: bool,
 ) -> None:
     if len(predir_site) != len(predir_path):
         raise click.UsageError("--predir-site and --predir-path must be provided in equal numbers.")
+    if check and not predir_site:
+        raise click.UsageError("--check requires --predir-site/--predir-path.")
 
     sites = set(site)
 
@@ -92,6 +102,12 @@ def pre(
         remote_names = [entry["name"] for entry in entries]
         log.debug("Found %d releases in %s:%s", len(remote_names), site_key, path)
         for name in remote_names:
+            if check:
+                release_path = f"{path.rstrip('/')}/{name}"
+                contents = ctx_obj.manager.cbftp.list_path(site=site_cfg.id, path=release_path)
+                if not _is_complete(contents, name):
+                    log.warning("%s is incomplete on %s, skipping.", name, site_key)
+                    continue
             releases_set.add(Path(name))
 
     release_names = [release.name for release in filter(None, releases_set)]
@@ -103,6 +119,19 @@ def pre(
         release_names = natsorted(release_names, reverse=reverse)
 
     pre_releases(ctx_obj.manager, release_names, sites, cooldown)
+
+
+_FIX_PATTERN = re.compile(r"NFOFIX|NFO[\.\-]?FIX|DIR[\.\-]?FIX|DIRFIX", re.IGNORECASE)
+
+
+def _is_complete(entries: list[dict], release_name: str) -> bool:
+    names = [e["name"] for e in entries]
+    if _FIX_PATTERN.search(release_name):
+        return any(n.lower().endswith(".nfo") for n in names)
+    return (
+        any(n.lower().endswith(".sfv") for n in names)
+        and not any(n.lower().endswith("-missing") for n in names)
+    )
 
 
 def pre_releases(manager: CBFTPManager, releases: list[str], sites_keys: set[str], cooldown: float) -> None:

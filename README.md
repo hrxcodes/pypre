@@ -206,6 +206,12 @@ For the `pre` command only, you can also source releases from a remote site's pr
 
 This lists all subdirectories of the given path on the specified site and adds them to the release list. The `--site` option still controls where releases are pre'd — `--predir-site`/`--predir-path` only determines the source list.
 
+Optionally, pass `--check` to skip releases that are not yet complete on the source site before pre'ing them. Completeness is determined as follows:
+- **Fix releases** (name contains `NFOFIX`, `DIRFIX`, etc.): must have a `.nfo` file.
+- **All other releases**: must have a `.sfv` file and no files ending in `-missing`.
+
+> **Note:** `--check` is not reliable for `.zip` releases, as they typically have neither an `.sfv` file nor `-missing` markers. Such releases will always be skipped when `--check` is used.
+
 To abort transfers, you can use your keyboard interrupt key.
 
 ### Example commands
