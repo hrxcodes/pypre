@@ -15,6 +15,11 @@ from pypre.objects.site import Site
 from pypre.utils.types import PBarsType
 
 
+def _extract_group(release_name: str) -> str:
+    """Extract scene group from release name (part after last '-')."""
+    return release_name.rsplit("-", 1)[-1].upper()
+
+
 class CBFTPManager:
     """Manager taking care of high level operations regarding the CBFTP client.
 
@@ -135,6 +140,83 @@ class CBFTPManager:
                 data = future.result()
                 site_id = futures[future].id
                 self.log.debug("%s response: %s", site_id, data)
+
+    def spread(
+        self,
+        release_name: str,
+        sites: list[str],
+        sites_dlonly: list[str] | None = None,
+        sites_all: bool = False,
+        reset: bool = False,
+        profile: str | None = None,
+        section: str | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Create a spread job for the provided release.
+
+        Args:
+            release_name: The release name to spread.
+            sites: List of site IDs to spread to.
+            sites_dlonly: List of download-only site IDs.
+            sites_all: Whether to spread to all sites with the section configured.
+            reset: Whether to reset the job if it already exists.
+            profile: The spread profile to use.
+            section: The cbftp predir section name. Auto-derived from release name if not provided.
+
+        Returns:
+            The result from the CBFTP client.
+        """
+        if section is None:
+            section = f"PRE-{_extract_group(release_name)}"
+        return self.cbftp.create_spreadjob(
+            name=release_name,
+            section=section,
+            sites=sites,
+            sites_dlonly=sites_dlonly,
+            sites_all=sites_all,
+            reset=reset,
+            profile=profile,
+            **kwargs,
+        )
+
+    def show_spread_progress(self, job_names: list[str]) -> None:
+        """Show the spread progress of the provided job names.
+
+        Args:
+            job_names: The spread job names to display.
+        """
+        sleep(1)
+        pbars: list[dict[str, Any]] = []
+        try:
+            pbars = [
+                {
+                    "job_name": name,
+                    "tqdm": tqdm(
+                        total=self.cbftp.get_spreadjob(name)["size_estimated_bytes"],
+                        desc=name,
+                        unit="B",
+                        position=i,
+                        unit_scale=True,
+                    ),
+                    "state": self.cbftp.get_spreadjob(name),
+                }
+                for i, name in enumerate(job_names)
+            ]
+            while not all(p["state"]["status"] == "DONE" for p in pbars):
+                for p in pbars:
+                    p["state"] = self.cbftp.get_spreadjob(p["job_name"])
+                    p["tqdm"].update(p["state"]["size_progress_bytes"] - p["tqdm"].n)
+                    p["tqdm"].set_postfix(status=p["state"]["status"])
+                sleep(2)
+        except KeyboardInterrupt:
+            abort = click.confirm("Do you want to abort all running spread jobs?")
+            for p in pbars:
+                p["tqdm"].close()
+                if abort:
+                    self.cbftp.abort_spreadjob(p["job_name"])
+            if abort:
+                self.log.info("Aborted running spread jobs")
+            raise
 
     def check(self, release_name: str, site: Site) -> bool:
         release_dir = self._get_dst_path(site, release_name) / release_name

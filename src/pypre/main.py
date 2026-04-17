@@ -5,7 +5,7 @@ from typing import cast
 import click
 
 from pypre.cbftp import CBFTP
-from pypre.commands import fxp, pre, upload
+from pypre.commands import fxp, pre, spread, upload
 from pypre.config import config
 from pypre.manager import CBFTPManager
 from pypre.utils.click import CtxObj
@@ -74,6 +74,7 @@ def main(
 main.add_command(upload)
 main.add_command(fxp)
 main.add_command(pre)
+main.add_command(spread)
 
 if __name__ == "__main__":
     main()

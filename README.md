@@ -1,7 +1,6 @@
 # pypre - a cbftp python wrapper to manage uploads and pres
 
-pypre gives convenient commands to upload, fxp and pre releases using the [cbftp REST API](https://cbftp.glftpd.io/svn/cbftp/API).
-It does not handle spread jobs.
+pypre gives convenient commands to upload, fxp, pre and spread releases using the [cbftp REST API](https://cbftp.glftpd.io/svn/cbftp/API).
 
 pypre is fully typed and mypy compliant.
 
@@ -14,6 +13,7 @@ pypre is fully typed and mypy compliant.
     - [Proxies](#proxies)
     - [Logging](#logging)
   - [Usage](#usage)
+    - [Spread jobs and cbftp predir sections](#spread-jobs-and-cbftp-predir-sections)
     - [Example commands](#example-commands)
   - [Configuration encryption](#configuration-encryption)
   - [Todo](#todo)
@@ -174,7 +174,7 @@ And add the created `rotatingfile` handler to the `logging.loggers.pypre.handler
 
 ## Usage
 
-pypre provides three main commands, `upload`, `fxp` and `pre`.
+pypre provides four main commands, `upload`, `fxp`, `pre` and `spread`.
 
 You can find help for each command using:
 
@@ -214,6 +214,17 @@ Optionally, pass `--check` to skip releases that are not yet complete on the sou
 
 To abort transfers, you can use your keyboard interrupt key.
 
+### Spread jobs and cbftp predir sections
+
+The `spread` command uses the cbftp spread job API to distribute releases across multiple sites. cbftp handles the optimal FXP routing automatically based on **predir sections** you configure in cbftp.
+
+**Setup requirement:** Before using `spread`, you must pre-configure predir sections in cbftp. The recommended naming convention is:
+
+- `PRE-GROUPNAME` — for group-wide sections (e.g. `PRE-SKIDROW`)
+- `PRE-GROUPNAME-SECTION` — for section-specific sections (e.g. `PRE-SKIDROW-GAMES`)
+
+pypre automatically derives the section name from the release name by extracting the group tag (the part after the last `-`) and prefixing it with `PRE-`. For example, `MY_RELEASE-SKIDROW` → `PRE-SKIDROW`. Use `--section` to override this when the auto-derived name is incorrect.
+
 ### Example commands
 
 Upload all releases matching the glob pattern `*x264*MYGRP` to site `S1`, wait for uploads to complete before exiting, and check completeness of releases once uploaded:
@@ -246,6 +257,36 @@ Pre releases from multiple remote predirs:
 pypre --cbftp cbftp_1 pre --predir-site XX --predir-path /pre --predir-site YY --predir-path /pre -s S1
 ```
 
+Spread a release to multiple sites (section auto-derived as `PRE-GROUP` from the release name):
+
+```sh
+pypre --cbftp cbftp_1 spread -r MY_RELEASE-GROUP -s S1 -s S2 -s S3
+```
+
+Spread and wait for progress, using the `DISTRIBUTE` profile:
+
+```sh
+pypre --cbftp cbftp_1 spread -r MY_RELEASE-GROUP -s S1 -s S2 -p DISTRIBUTE -w
+```
+
+Spread all releases currently in a remote predir directory:
+
+```sh
+pypre --cbftp cbftp_1 spread --predir-site XX --predir-path /pre -s S1 -s S2 -s S3 -w
+```
+
+Watch mode: continuously monitor a predir for new releases and spread them automatically:
+
+```sh
+pypre --cbftp cbftp_1 spread --predir-site XX --predir-path /pre -s S1 -s S2 --watch --interval 15
+```
+
+Spread to all sites with the section configured in cbftp, with a section override:
+
+```sh
+pypre --cbftp cbftp_1 spread -r MY_RELEASE-GROUP --sites-all --reset --section PRE-GROUP-LINUX -w
+```
+
 ## Configuration encryption
 
 It is possible to encrypt your configuration file with a passphrase. The [encrypt_config.py](scripts/encrypt_config.py) script can be used to do so:
@@ -260,8 +301,6 @@ If `--outpath` isn't provided, the original config file will be overridden. The 
 
 ## Todo
 
-- Use spread jobs to FXP.
-- Check if exceptions are defined properly.
 - Fix progress bars on fxp transfers.
 - Add more logging.
 - Fix MP3 internal releases not parsed properly by `CBFTPManager.get_group_dir`

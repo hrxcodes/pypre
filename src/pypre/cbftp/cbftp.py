@@ -176,6 +176,64 @@ class CBFTP:
             raise ValueError("Either name or id must be provided.")
         return transferjob
 
+    def create_spreadjob(
+        self,
+        name: str,
+        section: str,
+        sites: list[str],
+        sites_dlonly: list[str] | None = None,
+        sites_all: bool = False,
+        reset: bool = False,
+        profile: Literal["RACE", "DISTRIBUTE", "PREPARE"] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        """Create a spread job.
+
+        Args:
+            name: The name of the spread job (typically the release name).
+            section: The cbftp predir section name.
+            sites: List of site IDs to spread to.
+            sites_dlonly: List of download-only site IDs.
+            sites_all: Whether to spread to all sites with the section configured.
+            reset: Whether to reset the job if it already exists.
+            profile: The spread profile to use.
+
+        Returns:
+            Data for the created spread job.
+        """
+        json: dict[str, Any] = {
+            "name": name,
+            "section": section,
+            "sites": sites,
+            "sites_all": sites_all,
+            "reset": reset,
+        }
+        if sites_dlonly:
+            json["sites_dlonly"] = sites_dlonly
+        if profile is not None:
+            json["profile"] = profile
+        return self._post("/spreadjobs", json=json, **kwargs)
+
+    def get_spreadjob(self, name: str, **kwargs: Any) -> dict[str, Any]:
+        """Get data about a spread job.
+
+        Args:
+            name: The name of the spread job.
+
+        Returns:
+            Data for the spread job.
+        """
+        spreadjob: dict[str, Any] = self._get(f"/spreadjobs/{name}", **kwargs)
+        return spreadjob
+
+    def abort_spreadjob(self, name: str, **kwargs: Any) -> None:
+        """Abort a spread job.
+
+        Args:
+            name: The name of the spread job to abort.
+        """
+        self._raw_request("post", f"/spreadjobs/{name}/abort", **kwargs)
+
     def abort_transferjob(self, *, name: str | None = None, id: int | None = None, **kwargs: Any) -> None:
         """Abort a transferjob.
 
