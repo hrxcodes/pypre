@@ -201,6 +201,11 @@ You can provide the releases to be processed in several ways:
 - From a file using the `--file` argument
 - Using a glob expression with the `--glob` argument (short: `-g`)
 
+For the `pre` command only, you can also source releases from a remote site's predir directory:
+- Using `--predir-site` and `--predir-path` (must be provided in equal numbers, paired positionally)
+
+This lists all subdirectories of the given path on the specified site and adds them to the release list. The `--site` option still controls where releases are pre'd — `--predir-site`/`--predir-path` only determines the source list.
+
 To abort transfers, you can use your keyboard interrupt key.
 
 ### Example commands
@@ -221,6 +226,18 @@ Pre the previously uploaded and transferred releases on `S1`, `S2` and `S3`, wit
 
 ```sh
 pypre pre -g "*x264*MYGRP" -s S1 -s S2 -s S3 -c 10
+```
+
+Pre all releases currently in the predir directory of site `XX`, on sites `S1` and `S2`:
+
+```sh
+pypre --cbftp cbftp_1 pre --predir-site XX --predir-path /pre -s S1 -s S2
+```
+
+Pre releases from multiple remote predirs:
+
+```sh
+pypre --cbftp cbftp_1 pre --predir-site XX --predir-path /pre --predir-site YY --predir-path /pre -s S1
 ```
 
 ## Configuration encryption

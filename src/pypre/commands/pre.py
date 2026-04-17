@@ -32,6 +32,18 @@ from pypre.utils.click import CtxObj, GlobPaths
 )
 @click.option("--file", type=click.File(), help="Process releases from a file list.")
 @click.option(
+    "--predir-site",
+    type=click.Choice(cast("list[str]", config.sites.keys())),
+    multiple=True,
+    help="Site key to list releases from (paired with --predir-path).",
+)
+@click.option(
+    "--predir-path",
+    type=str,
+    multiple=True,
+    help="Remote path to list releases from (paired with --predir-site).",
+)
+@click.option(
     "-s",
     "--site",
     type=click.Choice(cast("list[str]", config.sites.keys())),
@@ -53,9 +65,14 @@ def pre(
     releases: tuple[Path, ...],
     glob: tuple[list[Path], ...],
     file: io.TextIOWrapper | None,
+    predir_site: tuple[str, ...],
+    predir_path: tuple[str, ...],
     site: tuple[str, ...],
     cooldown: float,
 ) -> None:
+    if len(predir_site) != len(predir_path):
+        raise click.UsageError("--predir-site and --predir-path must be provided in equal numbers.")
+
     sites = set(site)
 
     ctx_obj: CtxObj = ctx.obj
@@ -67,6 +84,15 @@ def pre(
         for rel in file_list:
             if rel.strip():
                 releases_set.add(Path(rel))
+
+    log = logging.getLogger("pypre.pre")
+    for site_key, path in zip(predir_site, predir_path):
+        site_cfg = config.sites[site_key]
+        entries = ctx_obj.manager.cbftp.list_path(site=site_cfg.id, path=path, type="DIR")
+        remote_names = [entry["name"] for entry in entries]
+        log.debug("Found %d releases in %s:%s", len(remote_names), site_key, path)
+        for name in remote_names:
+            releases_set.add(Path(name))
 
     release_names = [release.name for release in filter(None, releases_set)]
 
