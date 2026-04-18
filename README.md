@@ -281,6 +281,14 @@ Watch mode: continuously monitor a predir for new releases and spread them autom
 pypre --cbftp cbftp_1 spread --predir-site XX --predir-path /pre -s S1 -s S2 --watch --interval 15
 ```
 
+Post-spread verification with `--check`: after each spread job finishes, verify that all files from the source exist on every destination with a non-zero size, and that files in `Sample`/`Proof` subdirectories have the same size as on the source. Requires `--predir-site`:
+
+```sh
+pypre --cbftp cbftp_1 spread --predir-site XX --predir-path /pre -s S1 -s S2 --check
+```
+
+`--check` also works in `--watch` mode. In that case the source is not required to be complete (releases may be spread before the upload finishes), but the destinations are still verified once the job is done.
+
 Spread to all sites with the section configured in cbftp, with a section override:
 
 ```sh

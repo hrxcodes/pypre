@@ -4,7 +4,7 @@ import io
 import itertools
 import logging
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from time import sleep
 from typing import cast
 
@@ -104,6 +104,12 @@ _VALID_RELEASE = re.compile(r"^[a-zA-Z0-9()._-]+$")
     show_default=True,
     help="Polling interval in seconds for --watch mode.",
 )
+@click.option(
+    "--check",
+    is_flag=True,
+    default=False,
+    help="After spreading, verify all files exist on each destination with non-zero size. Requires --predir-site.",
+)
 @click.pass_context
 def spread(
     ctx: click.Context,
@@ -121,6 +127,7 @@ def spread(
     wait: bool,
     watch: bool,
     interval: float,
+    check: bool,
 ) -> None:
     if len(predir_site) != len(predir_path):
         raise click.UsageError("--predir-site and --predir-path must be provided in equal numbers.")
@@ -130,6 +137,8 @@ def spread(
         raise click.UsageError("At least one of --site or --sites-all must be provided.")
     if site and sites_all:
         raise click.UsageError("--site and --sites-all are mutually exclusive.")
+    if check and not predir_site:
+        raise click.UsageError("--check requires --predir-site/--predir-path.")
 
     ctx_obj: CtxObj = ctx.obj
     log = logging.getLogger("pypre.spread")
@@ -151,6 +160,7 @@ def spread(
             reset=reset,
             wait=wait,
             interval=interval,
+            check=check,
         )
         return
 
@@ -191,7 +201,13 @@ def spread(
             profile=profile,
             section=section,
         )
-        job_names.append(job["name"])
+        if check:
+            ctx_obj.manager.show_spread_progress([job["name"]])
+            _verify_spread(
+                ctx_obj.manager, release_name, predir_site, predir_path, site_ids, dlonly_ids, sites_all, log
+            )
+        else:
+            job_names.append(job["name"])
 
     if wait and job_names:
         ctx_obj.manager.show_spread_progress(job_names)
@@ -210,6 +226,7 @@ def _watch_mode(
     reset: bool,
     wait: bool,
     interval: float,
+    check: bool,
 ) -> None:
     seen: set[str] = set()
     log.info("Watch mode active. Polling every %.1f seconds. Press Ctrl+C to stop.", interval)
@@ -235,9 +252,132 @@ def _watch_mode(
                     profile=profile,
                     section=section,
                 )
-                job_names.append(job["name"])
+                if check:
+                    ctx_obj.manager.show_spread_progress([job["name"]])
+                    _verify_spread(
+                        ctx_obj.manager, name, predir_site, predir_path, site_ids, dlonly_ids, sites_all, log,
+                        warn_source_incomplete=False,
+                    )
+                else:
+                    job_names.append(job["name"])
 
         if wait and job_names:
             ctx_obj.manager.show_spread_progress(job_names)
 
         sleep(interval)
+
+
+_FIX_PATTERN = re.compile(r"NFOFIX|NFO[\.\-]?FIX|DIR[\.\-]?FIX|DIRFIX", re.IGNORECASE)
+_EXACT_SIZE_SUBDIRS = frozenset({"sample", "proof"})
+
+
+def _is_complete(entries: list[dict], release_name: str) -> bool:
+    names = [e["name"] for e in entries]
+    if _FIX_PATTERN.search(release_name):
+        return any(n.lower().endswith(".nfo") for n in names)
+    return (
+        any(n.lower().endswith(".sfv") for n in names)
+        and not any(n.lower().endswith("-missing") for n in names)
+    )
+
+
+def _list_files_with_subdirs(
+    manager: CBFTPManager,
+    site_id: str,
+    release_path: str | PurePosixPath,
+    entries: list[dict],
+) -> dict[str, int]:
+    """Return {relative_path: size} for all FILEs at top level and Sample/Proof subdirs."""
+    files: dict[str, int] = {}
+    for entry in entries:
+        if entry.get("type") == "FILE":
+            files[entry["name"]] = entry.get("size", 0)
+    for entry in entries:
+        if entry.get("type") == "DIR" and entry["name"].lower() in _EXACT_SIZE_SUBDIRS:
+            subdir_name = entry["name"]
+            try:
+                sub_entries = manager.cbftp.list_path(
+                    site=site_id, path=f"{str(release_path).rstrip('/')}/{subdir_name}"
+                )
+                for f in sub_entries:
+                    if f.get("type") == "FILE":
+                        files[f"{subdir_name}/{f['name']}"] = f.get("size", 0)
+            except Exception:
+                pass
+    return files
+
+
+def _verify_spread(
+    manager: CBFTPManager,
+    release_name: str,
+    predir_site: tuple[str, ...],
+    predir_path: tuple[str, ...],
+    site_ids: list[str],
+    dlonly_ids: list[str] | None,
+    sites_all: bool,
+    log: logging.Logger,
+    warn_source_incomplete: bool = True,
+) -> None:
+    """Verify spread completed successfully: source complete, all files on destinations."""
+    # 1. Check source COMPLETE flag and collect source file inventory
+    src_files: dict[str, int] = {}
+    for site_key, path in zip(predir_site, predir_path):
+        site_cfg = config.sites[site_key]
+        release_path = f"{path.rstrip('/')}/{release_name}"
+        try:
+            contents = manager.cbftp.list_path(site=site_cfg.id, path=release_path)
+        except Exception as e:
+            log.warning("%s: could not list source %s: %s", release_name, site_key, e)
+            continue
+        if warn_source_incomplete and not _is_complete(contents, release_name):
+            log.warning("%s: incomplete on source %s", release_name, site_key)
+        if not src_files:
+            src_files = _list_files_with_subdirs(manager, site_cfg.id, release_path, contents)
+
+    if not src_files:
+        log.warning("%s: could not build source file inventory, skipping destination check.", release_name)
+        return
+
+    # 2. Check destinations (skip if --sites-all since site list is unknown)
+    if sites_all:
+        log.debug("%s: skipping destination file check (--sites-all).", release_name)
+        return
+
+    all_dst_keys = list(site_ids) + (list(dlonly_ids) if dlonly_ids else [])
+    ok = True
+    for dst_key in all_dst_keys:
+        dst_site_cfg = config.sites[dst_key]
+        try:
+            dst_release_dir = manager._get_dst_path(dst_site_cfg, release_name) / release_name
+            dst_entries = manager.cbftp.list_path(site=dst_site_cfg.id, path=dst_release_dir)
+        except Exception as e:
+            log.warning("%s: could not list destination %s: %s", release_name, dst_key, e)
+            ok = False
+            continue
+        dst_files = _list_files_with_subdirs(manager, dst_site_cfg.id, dst_release_dir, dst_entries)
+
+        # Check all source files exist on destination
+        for rel_path in src_files:
+            if rel_path not in dst_files:
+                log.warning("%s: missing file %s on %s", release_name, rel_path, dst_key)
+                ok = False
+
+        # Check no 0-byte files on destination
+        for rel_path, size in dst_files.items():
+            if size == 0:
+                log.warning("%s: 0-byte file %s on %s", release_name, rel_path, dst_key)
+                ok = False
+
+        # Check Sample/Proof file sizes match source
+        for rel_path, dst_size in dst_files.items():
+            if "/" in rel_path and rel_path.split("/")[0].lower() in _EXACT_SIZE_SUBDIRS:
+                src_size = src_files.get(rel_path)
+                if src_size is not None and dst_size != src_size:
+                    log.warning(
+                        "%s: size mismatch %s on %s (src=%d dst=%d)",
+                        release_name, rel_path, dst_key, src_size, dst_size,
+                    )
+                    ok = False
+
+    if ok:
+        log.info("%s: all destination checks passed.", release_name)
